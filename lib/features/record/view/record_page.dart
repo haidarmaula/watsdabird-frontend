@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
+import 'package:http/http.dart' as http;
+import 'dart:convert';
+
+import 'analysis_result_page.dart'; // <- Halaman baru untuk hasil analisis
 
 class RecordPage extends StatefulWidget {
   const RecordPage({super.key});
@@ -155,22 +158,70 @@ class _RecordPageState extends State<RecordPage> {
     _snack('Audio berhasil diimpor');
   }
 
-  void _snack(String msg) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  Future<void> _analyzeAudio(File file) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder:
+          (_) => const Center(
+            child: CircularProgressIndicator(color: Colors.teal),
+          ),
+    );
+
+    final uri = Uri.parse(
+      'https://watsdabird-backend-production.up.railway.app/predict',
+      // 'http://192.168.0.129:5000/predict',
+    );
+    final request = http.MultipartRequest('POST', uri)
+      ..files.add(await http.MultipartFile.fromPath('file', file.path));
+
+    try {
+      final response = await request.send();
+      final respStr = await response.stream.bytesToString();
+      Navigator.pop(context); // close loading
+
+      if (response.statusCode == 200) {
+        final data = json.decode(respStr);
+        final prediction = data['prediction'];
+        final probs = data['probabilities'] as Map<String, dynamic>;
+
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder:
+                (_) => AnalysisResultPage(
+                  prediction: prediction,
+                  probabilities: probs,
+                ),
+          ),
+        );
+      } else {
+        _snack('Gagal menganalisis audio: ${response.statusCode}');
+      }
+    } catch (e) {
+      Navigator.pop(context);
+      _snack('Error: $e');
+    }
+  }
+
+  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(msg),
+      backgroundColor: Colors.teal,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ),
+  );
 
   Future<void> _deleteSelectedFiles() async {
     for (final path in _selectedForDelete) {
-      if (_currentlyPlayingPath == path) {
-        await _stopPlayback();
-      }
+      if (_currentlyPlayingPath == path) await _stopPlayback();
       try {
         await File(path).delete();
       } catch (_) {}
     }
     _selectedForDelete.clear();
-    setState(() {
-      _isDeleteMode = false;
-    });
+    setState(() => _isDeleteMode = false);
     await _loadAudioFiles();
   }
 
@@ -187,10 +238,13 @@ class _RecordPageState extends State<RecordPage> {
                     _playbackTotal.inMilliseconds
                 : 0,
         minHeight: 6,
+        backgroundColor: Colors.grey.shade200,
+        valueColor: const AlwaysStoppedAnimation<Color>(Colors.teal),
       ),
       const SizedBox(height: 4),
       Text(
         '${_formatDuration(_playbackPosition)} / ${_formatDuration(_playbackTotal)}',
+        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
       ),
     ],
   );
@@ -210,6 +264,7 @@ class _RecordPageState extends State<RecordPage> {
             _isDeleteMode
                 ? Checkbox(
                   value: isSelected,
+                  activeColor: Colors.teal,
                   onChanged:
                       (val) => setState(() {
                         val == true
@@ -218,22 +273,38 @@ class _RecordPageState extends State<RecordPage> {
                       }),
                 )
                 : const Icon(Icons.audiotrack, color: Colors.teal),
-        title: Text(name, overflow: TextOverflow.ellipsis),
+        title: Text(
+          name,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w500),
+        ),
         subtitle: isPlaying ? _buildPlaybackProgress() : null,
         trailing:
             !_isDeleteMode
-                ? IconButton(
-                  icon: Icon(
-                    isPlaying && _isPlaying ? Icons.pause : Icons.play_arrow,
-                  ),
-                  onPressed: () async {
-                    if (_isPlaying && isPlaying) {
-                      await _pausePlayback();
-                    } else {
-                      if (_isPlaying) await _stopPlayback();
-                      await _startPlayback(path);
-                    }
-                  },
+                ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        isPlaying && _isPlaying
+                            ? Icons.pause
+                            : Icons.play_arrow,
+                        color: Colors.teal,
+                      ),
+                      onPressed: () async {
+                        if (_isPlaying && isPlaying) {
+                          await _pausePlayback();
+                        } else {
+                          if (_isPlaying) await _stopPlayback();
+                          await _startPlayback(path);
+                        }
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.analytics, color: Colors.teal),
+                      onPressed: () => _analyzeAudio(File(path)),
+                    ),
+                  ],
                 )
                 : null,
       ),
@@ -248,7 +319,27 @@ class _RecordPageState extends State<RecordPage> {
           Expanded(
             child:
                 _audioFiles.isEmpty
-                    ? const Center(child: Text('Belum ada rekaman'))
+                    ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.audiotrack,
+                            size: 64,
+                            color: Colors.grey.shade400,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Belum ada rekaman',
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: Colors.grey.shade600,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
                     : ListView.builder(
                       itemCount: _audioFiles.length,
                       itemBuilder:
@@ -265,10 +356,17 @@ class _RecordPageState extends State<RecordPage> {
                 children: [
                   ElevatedButton.icon(
                     onPressed: _deleteSelectedFiles,
-                    icon: const Icon(Icons.delete),
+                    icon: const Icon(Icons.delete, color: Colors.white),
                     label: const Text('Hapus'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.redAccent,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
                   ),
                   TextButton(
@@ -290,6 +388,7 @@ class _RecordPageState extends State<RecordPage> {
                   style: const TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
+                    color: Colors.teal,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -305,6 +404,7 @@ class _RecordPageState extends State<RecordPage> {
                     padding: const EdgeInsets.all(20),
                     backgroundColor:
                         _isRecording ? Colors.redAccent : Colors.teal,
+                    elevation: 4,
                   ),
                   child: Icon(
                     _isRecording ? Icons.stop : Icons.mic,
