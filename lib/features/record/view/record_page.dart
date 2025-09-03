@@ -150,8 +150,7 @@ class _RecordPageState extends State<RecordPage> {
 
     final srcFile = File(result.files.first.path!);
     final dir = await getApplicationDocumentsDirectory();
-    final dstPath =
-        '${dir.path}/${DateTime.now().millisecondsSinceEpoch}_${p.basename(srcFile.path)}';
+    final dstPath = '${dir.path}/${p.basename(srcFile.path)}';
 
     await srcFile.copy(dstPath);
     await _loadAudioFiles();
