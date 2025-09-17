@@ -2,6 +2,7 @@
     <!-- Izin untuk akses penyimpanan eksternal -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Izin microphone (sudah ada di kode Anda) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     
